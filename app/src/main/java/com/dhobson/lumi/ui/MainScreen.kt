@@ -53,6 +53,7 @@ import com.dhobson.lumi.Session
 import com.dhobson.lumi.learn.Learn
 import com.dhobson.lumi.learn.PlayerRoster
 import com.dhobson.lumi.midi.MidiConnection.Link
+import com.dhobson.lumi.music.DrumMap
 import com.dhobson.lumi.music.Instruments
 import com.dhobson.lumi.music.KeyboardLayout
 
@@ -172,6 +173,7 @@ fun MainScreen(session: Session) {
                         session = session,
                         baseNote = baseNote,
                         strip = !fullKeys,
+                        drums = Instruments.isDrumKit(instrumentId),
                         modifier = Modifier.fillMaxWidth().height(keyboardHeight).padding(horizontal = KEYBOARD_INSET),
                     )
                 }
@@ -182,7 +184,7 @@ fun MainScreen(session: Session) {
 
 /** The touch keyboard, redrawn by itself whenever the set of held keys changes. */
 @Composable
-private fun LiveKeyboard(session: Session, baseNote: Int, strip: Boolean, modifier: Modifier = Modifier) {
+private fun LiveKeyboard(session: Session, baseNote: Int, strip: Boolean, drums: Boolean, modifier: Modifier = Modifier) {
     val pressed by session.pressedNotes.collectAsStateWithLifecycle()
     val learn by session.learn.ui.collectAsStateWithLifecycle()
     PianoKeyboard(
@@ -193,6 +195,7 @@ private fun LiveKeyboard(session: Session, baseNote: Int, strip: Boolean, modifi
         modifier = modifier,
         targets = if (learn.phase == Learn.Phase.PLAYING) learn.targets else emptySet(),
         strip = strip,
+        labels = if (drums) DrumMap::label else { _ -> null },
     )
 }
 

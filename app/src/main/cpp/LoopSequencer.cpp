@@ -7,7 +7,6 @@
 
 namespace {
 constexpr int kStereo = 2;
-constexpr int kDrumChannel = 9;
 constexpr int kClickAccentNote = 76;  // General MIDI: Hi Wood Block
 constexpr int kClickNote = 77;        // General MIDI: Low Wood Block
 constexpr int kClickAccentVelocity = 120;
@@ -136,12 +135,14 @@ void LoopSequencer::adoptPending(fluid_synth_t *synth) {
     if (mActive->framesPerBeat > 0) {
         reindex();
     }
-    // Instrument choices sit at frame 0; apply them now so a layer added mid-loop sounds right.
+    // Instrument choices (channel type, bank, program) sit at frame 0; apply them now so
+    // a layer added mid-loop sounds right.
     for (const LoopEvent &event : mActive->events) {
         if (event.frame > 0) {
             break;
         }
-        if ((event.message & 0xF0) == 0xC0) {
+        const uint32_t kind = event.message & 0xF0;
+        if (kind != 0x80 && kind != 0x90) {
             applyMidiMessage(synth, event.message);
         }
     }
@@ -152,6 +153,7 @@ void LoopSequencer::allNotesOff(fluid_synth_t *synth) {
         fluid_synth_cc(synth, channel, 64, 0);
         fluid_synth_all_notes_off(synth, channel);
     }
+    fluid_synth_all_notes_off(synth, kClickChannel);
     mClickNote = -1;
 }
 
@@ -188,12 +190,12 @@ void LoopSequencer::processCommands(fluid_synth_t *synth) {
 
 void LoopSequencer::click(fluid_synth_t *synth, int64_t beat) {
     if (mClickNote >= 0) {
-        fluid_synth_noteoff(synth, kDrumChannel, mClickNote);
+        fluid_synth_noteoff(synth, kClickChannel, mClickNote);
     }
     const int64_t beatsPerBar = std::max(1, mActive->beatsPerBar);
     const bool accent = ((beat % beatsPerBar) + beatsPerBar) % beatsPerBar == 0;
     mClickNote = accent ? kClickAccentNote : kClickNote;
-    fluid_synth_noteon(synth, kDrumChannel, mClickNote, accent ? kClickAccentVelocity : kClickVelocity);
+    fluid_synth_noteon(synth, kClickChannel, mClickNote, accent ? kClickAccentVelocity : kClickVelocity);
 }
 
 void LoopSequencer::fireDue(fluid_synth_t *synth) {

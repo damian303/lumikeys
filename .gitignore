@@ -1,0 +1,20 @@
+# Build output
+build/
+.gradle/
+.kotlin/
+app/.cxx/
+.externalNativeBuild/
+captures/
+*.apk
+*.aab
+
+# Machine-specific
+local.properties
+.idea/
+*.iml
+.DS_Store
+
+# Release signing: the key and its passwords never go in git
+keystore.properties
+*.jks
+*.keystore

@@ -48,6 +48,8 @@ class LoopModelTest {
         val compiled = LoopCompiler.compile(project.withLayer(layer), sampleRate)
         assertEquals(
             listOf(
+                0 to LoopCompiler.pack(LoopCompiler.SET_CHANNEL_TYPE, 3, 0), // channel 4 plays an instrument
+                0 to LoopCompiler.pack(0xB3, 0, 0),        // bank 0
                 0 to LoopCompiler.pack(0xC3, 19, 0),       // Church Organ on channel 4
                 0 to LoopCompiler.pack(0x93, 60, 100),
                 24_000 to LoopCompiler.pack(0x83, 60, 0),
@@ -64,7 +66,7 @@ class LoopModelTest {
         // The same key released and re-struck on the same tick, stored in the "wrong" order.
         val layer = Layer(1, instrumentId = 0, channel = 1, events = listOf(on(0, 60), on(480, 60), off(480, 60), off(960, 60)))
         val statuses = LoopCompiler.compile(project.withLayer(layer), sampleRate).messages.map { it and 0xF0 }
-        assertEquals(listOf(0xC0, 0x90, 0x80, 0x90, 0x80), statuses)
+        assertEquals(listOf(0xF0, 0xB0, 0xC0, 0x90, 0x80, 0x90, 0x80), statuses)
     }
 
     @Test
@@ -72,15 +74,46 @@ class LoopModelTest {
         val piano = Layer(1, instrumentId = 0, channel = 1, events = listOf(on(960, 60), off(1440, 60)))
         val bass = Layer(2, instrumentId = 32, channel = 2, events = listOf(on(0, 36), off(480, 36)))
         val compiled = LoopCompiler.compile(project.withLayer(piano).withLayer(bass), sampleRate)
-        assertArrayEquals(intArrayOf(0, 0, 0, 24_000, 48_000, 72_000), compiled.frames)
+        // Three instrument messages each at frame 0, then the bass note, its release, the piano note...
+        assertArrayEquals(intArrayOf(0, 0, 0, 0, 0, 0, 0, 24_000, 48_000, 72_000), compiled.frames)
     }
 
     @Test
-    fun `muted layers are left out and drums get no instrument change`() {
+    fun `muted layers are left out`() {
         val muted = Layer(1, instrumentId = 0, channel = 1, events = listOf(on(0, 60), off(100, 60)), muted = true)
-        val drums = Layer(2, Instruments.DRUM_KIT_ID, Instruments.DRUM_CHANNEL, listOf(on(0, 36), off(10, 36)))
-        val compiled = LoopCompiler.compile(project.withLayer(muted).withLayer(drums), sampleRate)
-        assertEquals(listOf(0x99, 0x89), compiled.messages.map { it and 0xFF })
+        val compiled = LoopCompiler.compile(project.withLayer(muted), sampleRate)
+        assertEquals(0, compiled.messages.size)
+    }
+
+    @Test
+    fun `a drum layer makes its channel a drum channel and picks its kit, with no bank select`() {
+        val kit = Instruments.kitId(25) // 808/909
+        val drums = Layer(2, kit, channel = 5, events = listOf(on(0, 36), off(10, 36)))
+        val compiled = LoopCompiler.compile(project.withLayer(drums), sampleRate)
+        assertEquals(
+            listOf(
+                LoopCompiler.pack(LoopCompiler.SET_CHANNEL_TYPE, 5, 1),
+                LoopCompiler.pack(0xC5, 25, 0),
+                LoopCompiler.pack(0x95, 36, 100),
+                LoopCompiler.pack(0x85, 36, 0),
+            ),
+            compiled.messages.toList(),
+        )
+    }
+
+    @Test
+    fun `an extra sound selects its bank before its program`() {
+        val technoBass = Instruments.extraId(bank = 11, program = 38)
+        val layer = Layer(1, technoBass, channel = 2, events = listOf(on(0, 36), off(10, 36)))
+        val messages = LoopCompiler.compile(project.withLayer(layer), sampleRate).messages.take(3)
+        assertEquals(
+            listOf(
+                LoopCompiler.pack(LoopCompiler.SET_CHANNEL_TYPE, 2, 0),
+                LoopCompiler.pack(0xB2, 0, 11),
+                LoopCompiler.pack(0xC2, 38, 0),
+            ),
+            messages,
+        )
     }
 
     @Test
@@ -100,23 +133,23 @@ class LoopModelTest {
     // ---- channels ----
 
     @Test
-    fun `layers get their own channel, never the live channel or the drum channel`() {
+    fun `layers get their own channel, never the live channel or the live drum channel`() {
         var layers = emptyList<Layer>()
         val given = ArrayList<Int>()
         repeat(14) {
-            val channel = LoopChannels.allocate(layers, instrumentId = 0)!!
+            val channel = LoopChannels.allocate(layers)!!
             given += channel
-            layers = layers + Layer(it, 0, channel)
+            // Drum kits get channels from the same pool, so different layers can use different kits.
+            layers = layers + Layer(it, if (it % 2 == 0) Instruments.DRUM_KIT_ID else 0, channel)
         }
         assertEquals(listOf(1, 2, 3, 4, 5, 6, 7, 8, 10, 11, 12, 13, 14, 15), given)
-        assertNull(LoopChannels.allocate(layers, instrumentId = 0)) // all melodic channels in use
-        assertEquals(9, LoopChannels.allocate(layers, Instruments.DRUM_KIT_ID)) // drums always share 9
+        assertNull(LoopChannels.allocate(layers)) // all channels in use
     }
 
     @Test
     fun `a deleted layer's channel is reused`() {
         val layers = listOf(Layer(1, 0, 1), Layer(3, 0, 3))
-        assertEquals(2, LoopChannels.allocate(layers, instrumentId = 5))
+        assertEquals(2, LoopChannels.allocate(layers))
     }
 
     // ---- recording a take ----
@@ -231,8 +264,8 @@ class LoopModelTest {
         val layer = Layer(1, instrumentId = 0, channel = 1, events = listOf(on(70, 60), off(270, 60)))
         val loose = LoopCompiler.compile(project.withLayer(layer), sampleRate)
         val tidy = LoopCompiler.compile(project.withLayer(layer).copy(snap = Snap.BEAT), sampleRate)
-        assertArrayEquals(intArrayOf(0, 3_500, 13_500), loose.frames) // instrument, then 70 and 270 ticks
-        assertArrayEquals(intArrayOf(0, 0, 10_000), tidy.frames)      // start on the beat, same length
+        assertArrayEquals(intArrayOf(0, 0, 0, 3_500, 13_500), loose.frames) // instrument, then 70 and 270 ticks
+        assertArrayEquals(intArrayOf(0, 0, 0, 0, 10_000), tidy.frames)      // start on the beat, same length
         assertEquals(listOf(on(70, 60), off(270, 60)), layer.events)
     }
 

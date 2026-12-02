@@ -128,9 +128,9 @@ class Looper(
             return
         }
         val instrumentId = currentInstrumentId()
-        val channel = LoopChannels.allocate(project.layers, instrumentId)
+        val channel = LoopChannels.allocate(project.layers)
         if (channel == null) {
-            publish(notice = "All ${LoopChannels.melodic.size} instrument layers are in use. Delete one first.")
+            publish(notice = "All ${LoopChannels.pool.size} layers are in use. Delete one first.")
             return
         }
         val layer = Layer(

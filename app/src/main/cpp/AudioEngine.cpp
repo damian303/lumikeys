@@ -80,7 +80,7 @@ bool AudioEngine::start(const std::string &soundFontPath) {
     mSettings = new_fluid_settings();
     fluid_settings_setnum(mSettings, "synth.sample-rate", mStream->getSampleRate());
     fluid_settings_setint(mSettings, "synth.polyphony", kPolyphony);
-    fluid_settings_setint(mSettings, "synth.midi-channels", kChannelsPerBank * kChannelBanks);
+    fluid_settings_setint(mSettings, "synth.midi-channels", kSynthChannels);
     fluid_settings_setnum(mSettings, "synth.gain", kGain);
 
     fluid_synth_t *synth = new_fluid_synth(mSettings);
@@ -107,6 +107,11 @@ bool AudioEngine::start(const std::string &soundFontPath) {
     if (fluid_synth_set_channel_type(synth, backingDrums, CHANNEL_TYPE_DRUM) != FLUID_OK ||
         fluid_synth_program_change(synth, backingDrums, 0) != FLUID_OK) {
         LOGE("could not set up the accompaniment drum channel");
+    }
+    if (fluid_synth_set_channel_type(synth, kClickChannel, CHANNEL_TYPE_DRUM) != FLUID_OK ||
+        fluid_synth_bank_select(synth, kClickChannel, kDrumBankNumber) != FLUID_OK ||
+        fluid_synth_program_change(synth, kClickChannel, 0) != FLUID_OK) {
+        LOGE("could not set up the metronome channel");
     }
     LOGI("synth has %d channels", fluid_synth_count_midi_channels(synth));
 

@@ -32,8 +32,8 @@ data class Layer(
 
 /**
  * Per-layer volume. It scales note velocities rather than using a MIDI volume
- * controller, because all drum layers and the metronome click share one channel and a
- * controller there would change them all together.
+ * controller, so it behaves the same in an exported MIDI file, where all drum layers
+ * share channel 10 and a controller there would change them all together.
  */
 object LayerVolume {
     const val FULL = 100
@@ -102,15 +102,17 @@ object LoopTiming {
     fun frameToTick(frame: Long, framesPerBeat: Double): Int = (frame * PPQ / framesPerBeat).roundToInt()
 }
 
-/** MIDI channels for layers. Channel 0 is left for live playing; 9 is General MIDI percussion. */
+/**
+ * MIDI channels for layers. Channel 0 is left for live playing and 9 for live drums;
+ * every layer, drum kits included, gets one of the rest, so layers can use different kits.
+ */
 object LoopChannels {
-    val melodic: List<Int> = (1..15).filter { it != Instruments.DRUM_CHANNEL }
+    val pool: List<Int> = (1..15).filter { it != Instruments.DRUM_CHANNEL }
 
-    /** A channel for a new layer, or null when every melodic channel is taken. All drum layers share one. */
-    fun allocate(layers: List<Layer>, instrumentId: Int): Int? {
-        if (instrumentId == Instruments.DRUM_KIT_ID) return Instruments.DRUM_CHANNEL
+    /** A channel for a new layer, or null when every channel is taken. */
+    fun allocate(layers: List<Layer>): Int? {
         val used = layers.map { it.channel }.toSet()
-        return melodic.firstOrNull { it !in used }
+        return pool.firstOrNull { it !in used }
     }
 }
 
@@ -218,9 +220,12 @@ object LoopCompiler {
         val scheduled = ArrayList<Scheduled>()
         for (layer in project.layers) {
             if (layer.muted || layer.volume <= 0) continue
-            if (layer.instrumentId != Instruments.DRUM_KIT_ID) {
-                // Each pass starts by selecting the layer's instrument on its channel.
-                scheduled += Scheduled(0, ORDER_PROGRAM, pack(0xC0 or layer.channel, layer.instrumentId, 0))
+            // Each pass starts by selecting the layer's instrument on its channel. A channel
+            // is a drum channel or not depending on which layer has it, so that comes first.
+            val drums = Instruments.isDrumKit(layer.instrumentId)
+            scheduled += Scheduled(0, ORDER_PROGRAM, pack(SET_CHANNEL_TYPE, layer.channel, if (drums) 1 else 0))
+            for ((status, data1, data2) in Instruments.selectMessages(layer.instrumentId, layer.channel)) {
+                scheduled += Scheduled(0, ORDER_PROGRAM, pack(status, data1, data2))
             }
             for (event in LoopQuantizer.apply(layer.events, project.snap.gridTicks, project.lengthTicks)) {
                 val frame = LoopTiming.tickToFrame(event.tick, framesPerBeat).coerceIn(0, lengthFrames - 1)
@@ -244,6 +249,9 @@ object LoopCompiler {
 
     fun pack(status: Int, data1: Int, data2: Int): Int =
         (status and 0xFF) or ((data1 and 0x7F) shl 8) or ((data2 and 0x7F) shl 16)
+
+    /** The native engine's own message that makes a channel a drum channel or not (see MidiApply.h). */
+    const val SET_CHANNEL_TYPE = 0xF5
 
     private const val ORDER_PROGRAM = 0
     private const val ORDER_NOTE_OFF = 1
