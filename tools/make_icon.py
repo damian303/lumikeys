@@ -7,6 +7,11 @@ square, large and small, on light and dark). To change the icon, change it here.
 
     python3 tools/make_icon.py app/src/main/res /tmp/icon-preview.svg
     qlmanage -t -s 800 -o /tmp /tmp/icon-preview.svg     # macOS: makes a PNG of the preview
+
+A third argument also writes the icon alone as a 512 x 512 SVG for the Play Store listing:
+
+    python3 tools/make_icon.py app/src/main/res /tmp/icon-preview.svg /tmp/play-icon.svg
+    qlmanage -t -s 512 -o /tmp /tmp/play-icon.svg        # then /tmp/play-icon.svg.png
 """
 import sys, pathlib
 res, preview = pathlib.Path(sys.argv[1]), pathlib.Path(sys.argv[2])
@@ -122,4 +127,11 @@ svg = ('<svg xmlns="http://www.w3.org/2000/svg" width="800" height="800" viewBox
        + shown(420, 610, 1.0, "circle") + shown(520, 620, 0.67, "squircle") + shown(590, 620, 0.67, "circle")
        + '</svg>')
 preview.write_text(svg)
+
+# ---------- Optional: the icon alone, full-bleed, for the Play Store (512 x 512) ----------
+# Only the part launchers show (the middle 72), as a plain square: Play rounds the corners.
+if len(sys.argv) > 3:
+    store = ('<svg xmlns="http://www.w3.org/2000/svg" width="512" height="512" viewBox="18 18 72 72">'
+             f'<defs>{"".join(defs)}</defs>{icon}</svg>')
+    pathlib.Path(sys.argv[3]).write_text(store)
 print("written")

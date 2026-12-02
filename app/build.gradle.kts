@@ -22,7 +22,7 @@ android {
         minSdk = 29
         targetSdk = 36
         versionCode = 1
-        versionName = "0.1"
+        versionName = "1.0"
 
         ndk {
             // Galaxy Tab S9 and the Apple Silicon emulator are both arm64.
