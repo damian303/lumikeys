@@ -169,7 +169,7 @@ def self_test():
 
 def send(packet, gap=None):
     hex_string = " ".join(f"{b:02X}" for b in packet)
-    command = [ADB, "shell", "am", "broadcast", "-p", "com.dhobson.lumi", "-a", ACTION, "--es", "hex", f"'{hex_string}'"]
+    command = [ADB, "shell", "am", "broadcast", "-p", "com.dhobson.lightstep", "-a", ACTION, "--es", "hex", f"'{hex_string}'"]
     if gap is not None:
         command += ["--ei", "gap", str(gap)]
     subprocess.run(command, capture_output=True, check=True)

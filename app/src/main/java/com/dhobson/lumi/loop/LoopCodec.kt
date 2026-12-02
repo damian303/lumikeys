@@ -96,7 +96,7 @@ object LoopCodec {
         val lengthTicks = project.lengthTicks
         for (layer in pending) {
             // A layer that no channel is left for is dropped rather than made to share one.
-            val channel = LoopChannels.allocate(project.layers, layer.instrumentId) ?: continue
+            val channel = LoopChannels.allocate(project.layers) ?: continue
             project = project.withLayer(
                 Layer(
                     id = project.layers.size + 1,

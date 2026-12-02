@@ -16,12 +16,12 @@ import java.io.ByteArrayOutputStream
  *
  * Layout: format 1; track 1 carries the name, time signature and tempo; then one
  * track per layer, named after its instrument, on the layer's own channel (drums on
- * channel 10) with a program change at the start. Timing is [LoopTiming.PPQ] ticks a
+ * channel 10) with its instrument selected at the start (bank select and program change). Timing is [LoopTiming.PPQ] ticks a
  * beat, the same as the loop itself, so positions are written unchanged.
  */
 object LoopMidi {
     /** Used as the file's title when the loop has no name. */
-    const val DEFAULT_TITLE = "Lumi loop"
+    const val DEFAULT_TITLE = "Light Step loop"
 
     /** The layers [encode] would write, in order. */
     fun audibleLayers(project: LoopProject): List<Layer> =
@@ -82,11 +82,21 @@ object LoopMidi {
 
         val track = ByteArrayOutputStream()
         track.meta(0, META_TRACK_NAME, text(Instruments.byId(layer.instrumentId)?.name ?: "Instrument"))
-        val channel = layer.channel and 0x0F
-        if (layer.instrumentId != Instruments.DRUM_KIT_ID) {
-            track.varLength(0)
-            track.write(0xC0 or channel)
-            track.write(layer.instrumentId and 0x7F)
+        // Other programs only treat channel 10 as drums, so every drum layer goes there; a
+        // kit other than the standard one is chosen with a program change, as in GS.
+        val instrument = Instruments.byId(layer.instrumentId)
+        val drums = instrument?.isDrumKit == true
+        val channel = if (drums) Instruments.DRUM_CHANNEL else (layer.channel and 0x0F)
+        if (instrument != null && !(drums && instrument.program == 0)) {
+            for (message in Instruments.selectMessages(instrument.id, channel)) {
+                // Bank 0 is where every channel starts, so a General MIDI program needs no bank select.
+                val kind = message[0] and 0xF0
+                if (kind == 0xB0 && message[2] == 0) continue
+                track.varLength(0)
+                track.write(message[0])
+                track.write(message[1])
+                if (kind != 0xC0) track.write(message[2]) // a program change has one data byte
+            }
         }
         var at = 0
         for (event in timed) {

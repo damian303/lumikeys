@@ -180,13 +180,38 @@ class LoopMidiTest {
     @Test
     fun `drums go on channel 10 with no instrument change`() {
         val loop = LoopProject(snap = Snap.OFF).withLayer(
-            Layer(1, Instruments.DRUM_KIT_ID, Instruments.DRUM_CHANNEL, listOf(on(0, 36), off(50, 36), on(480, 38), off(530, 38))),
+            Layer(1, Instruments.DRUM_KIT_ID, channel = 4, listOf(on(0, 36), off(50, 36), on(480, 38), off(530, 38))),
         )
         val track = MidiFileReader.read(LoopMidi.encode(loop))!!.tracks[1]
         assertEquals("Drum Kit", track.name)
         assertEquals(emptyMap<Int, Int>(), track.programs)
         assertEquals(listOf(9, 9), track.notes.map { it.channel })
         assertEquals(listOf(36, 38), track.notes.map { it.pitch })
+    }
+
+    @Test
+    fun `another kit goes on channel 10 too, chosen with a program change`() {
+        val loop = LoopProject(snap = Snap.OFF).withLayer(
+            Layer(1, Instruments.kitId(25), channel = 4, listOf(on(0, 36), off(50, 36))),
+        )
+        val track = MidiFileReader.read(LoopMidi.encode(loop))!!.tracks[1]
+        assertEquals("808/909 Kit", track.name)
+        assertEquals(mapOf(9 to 25), track.programs)
+        assertEquals(listOf(9), track.notes.map { it.channel })
+    }
+
+    @Test
+    fun `an extra sound is written with a bank select before its program`() {
+        val loop = LoopProject(snap = Snap.OFF).withLayer(
+            Layer(1, Instruments.extraId(11, 38), channel = 2, listOf(on(0, 36), off(50, 36))),
+        )
+        val bytes = LoopMidi.encode(loop)
+        val bankThenProgram = byteArrayOf(0x00, 0xB2.toByte(), 0x00, 11, 0x00, 0xC2.toByte(), 38)
+        val found = (0..bytes.size - bankThenProgram.size).any { at ->
+            bankThenProgram.indices.all { bytes[at + it] == bankThenProgram[it] }
+        }
+        assertTrue(found)
+        assertEquals("Techno Bass", MidiFileReader.read(bytes)!!.tracks[1].name)
     }
 
     @Test

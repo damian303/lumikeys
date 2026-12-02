@@ -30,6 +30,7 @@ import com.dhobson.lumi.midi.LumiProtocol
 import com.dhobson.lumi.midi.LumiProtocol.DeviceMessage
 import com.dhobson.lumi.midi.MidiConnection
 import com.dhobson.lumi.midi.MidiConnection.Link
+import com.dhobson.lumi.music.DrumMap
 import com.dhobson.lumi.music.Instruments
 import com.dhobson.lumi.music.KeyboardLayout
 import com.dhobson.lumi.music.VelocityCurve
@@ -466,10 +467,41 @@ class Session(private val application: Application) {
     fun selectInstrument(id: Int) {
         if (Instruments.byId(id) == null || id == _instrumentId.value) return
         silence()
+        val wasDrums = Instruments.isDrumKit(_instrumentId.value)
         _instrumentId.value = id
         channel = Instruments.channelFor(id)
         sendProgram(id)
         prefs.edit { putInt(KEY_INSTRUMENT, id) }
+        followDrumRange(wasDrums, Instruments.isDrumKit(id))
+    }
+
+    /** Where the keyboard was before a drum kit moved it to the drums; put back afterwards. */
+    private var baseNoteBeforeDrums: Int? = null
+
+    /**
+     * The kick and snare are at C2, below where the keyboard usually sits, so choosing a
+     * kit moves the keyboard there (the hardware keyboard's own octave too, when it can),
+     * and leaving the drums moves it back unless it has been moved since.
+     */
+    private fun followDrumRange(wasDrums: Boolean, isDrums: Boolean) {
+        if (isDrums && !wasDrums) {
+            baseNoteBeforeDrums = _baseNote.value
+            moveBaseNote(DrumMap.BASE_NOTE)
+        } else if (!isDrums && wasDrums) {
+            // Not known if the app was restarted while on drums: use the usual place.
+            val previous = baseNoteBeforeDrums ?: DEFAULT_BASE_NOTE
+            baseNoteBeforeDrums = null
+            if (_baseNote.value == DrumMap.BASE_NOTE) moveBaseNote(previous)
+        }
+    }
+
+    private fun moveBaseNote(base: Int) {
+        val octave = _keyboard.value.setting(LumiProtocol.ITEM_OCTAVE)
+        if (_keyboard.value.status == KeyboardInfo.Status.READY && octave != null) {
+            setKeyboardSetting(LumiProtocol.ITEM_OCTAVE, Math.floorDiv(base - LumiProtocol.baseNoteForOctave(0), 12))
+        } else {
+            setBaseNote(base.coerceIn(KeyboardLayout.MIN_BASE_NOTE, KeyboardLayout.MAX_BASE_NOTE))
+        }
     }
 
     fun toggleFavourite(id: Int) {
@@ -714,7 +746,7 @@ class Session(private val application: Application) {
      * Developer mode in debuggable builds only: lets a developer send raw MIDI to the
      * keyboard from a computer, for protocol experiments such as key lighting:
      *
-     *   adb shell am broadcast -p com.dhobson.lumi -a com.dhobson.lumi.DEBUG_SEND_MIDI --es hex "90 3C 40"
+     *   adb shell am broadcast -p com.dhobson.lightstep -a com.dhobson.lumi.DEBUG_SEND_MIDI --es hex "90 3C 40"
      *
      * Exported so the shell can reach it, which also means any app on the device
      * could; hence never in a release build.
@@ -819,8 +851,8 @@ class Session(private val application: Application) {
     }
 
     private fun sendProgram(instrumentId: Int) {
-        if (instrumentId != Instruments.DRUM_KIT_ID) {
-            NativeSynth.sendMidi(0xC0 or Instruments.MELODIC_CHANNEL, instrumentId, 0)
+        for ((status, data1, data2) in Instruments.selectMessages(instrumentId, Instruments.channelFor(instrumentId))) {
+            NativeSynth.sendMidi(status, data1, data2)
         }
     }
 

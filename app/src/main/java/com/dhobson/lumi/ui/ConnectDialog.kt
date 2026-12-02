@@ -28,7 +28,9 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableFloatStateOf
+import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -57,6 +59,7 @@ fun ConnectDialog(session: Session, onDismiss: () -> Unit) {
     val showAudioDetails by session.showAudioDetails.collectAsStateWithLifecycle()
     val developerMode by session.developerMode.collectAsStateWithLifecycle()
     val velocityCurve by session.velocityCurve.collectAsStateWithLifecycle()
+    var showAbout by rememberSaveable { mutableStateOf(false) }
 
     val permissionLauncher = rememberLauncherForActivityResult(
         ActivityResultContracts.RequestMultiplePermissions(),
@@ -149,9 +152,11 @@ fun ConnectDialog(session: Session, onDismiss: () -> Unit) {
                         modifier = Modifier.semantics { contentDescription = "Developer mode" },
                     )
                 }
+                OutlinedButton(onClick = { showAbout = true }) { Text("About & licences") }
             }
         },
     )
+    if (showAbout) AboutDialog(onDismiss = { showAbout = false })
 }
 
 @Composable
@@ -197,9 +202,9 @@ private fun BluetoothSection(
             Text(
                 if (bluetooth.permissionDenied) {
                     "Permission was refused. If the button below does nothing, allow \"Nearby devices\" " +
-                        "for Lumi Keys in the system settings."
+                        "for Light Step in the system settings."
                 } else {
-                    "Lumi Keys needs permission to find and connect to the keyboard."
+                    "Light Step needs permission to find and connect to the keyboard."
                 },
                 style = MaterialTheme.typography.bodyMedium,
             )

@@ -18,8 +18,8 @@ class LoopSavingTest {
 
     private val project = LoopProject(tempoBpm = 115, bars = 4, snap = Snap.HALF_BEAT)
         .withLayer(Layer(1, instrumentId = 0, channel = 1, events = listOf(on(70, 60, 90), off(300, 60)), volume = 60, colorIndex = 0))
-        .withLayer(Layer(2, Instruments.DRUM_KIT_ID, Instruments.DRUM_CHANNEL, listOf(on(0, 36), off(10, 36)), muted = true, colorIndex = 1))
-        .withLayer(Layer(3, instrumentId = 40, channel = 2, colorIndex = 5))
+        .withLayer(Layer(2, Instruments.DRUM_KIT_ID, channel = 2, listOf(on(0, 36), off(10, 36)), muted = true, colorIndex = 1))
+        .withLayer(Layer(3, instrumentId = Instruments.extraId(11, 38), channel = 3, colorIndex = 5))
 
     // ---- file format ----
 
@@ -111,8 +111,8 @@ class LoopSavingTest {
         val layer = Layer(1, instrumentId = 0, channel = 1, events = listOf(on(0, 60, 100), off(480, 60)), volume = 50)
         val half = LoopCompiler.compile(base.withLayer(layer), 48_000)
         assertEquals(
-            listOf(LoopCompiler.pack(0xC1, 0, 0), LoopCompiler.pack(0x91, 60, 50), LoopCompiler.pack(0x81, 60, 0)),
-            half.messages.toList(),
+            listOf(LoopCompiler.pack(0x91, 60, 50), LoopCompiler.pack(0x81, 60, 0)),
+            half.messages.toList().drop(3), // after the channel type, bank and program
         )
         val silent = LoopCompiler.compile(base.withLayer(layer.copy(volume = 0)), 48_000)
         assertEquals(0, silent.messages.size)
