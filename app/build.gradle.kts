@@ -21,8 +21,8 @@ android {
         applicationId = "com.dhobson.lightstep"
         minSdk = 29
         targetSdk = 36
-        versionCode = 1
-        versionName = "1.0"
+        versionCode = 3
+        versionName = "1.0.1"
 
         ndk {
             // Galaxy Tab S9 and the Apple Silicon emulator are both arm64.
