@@ -89,6 +89,9 @@ class BluetoothMidiScanner(context: Context) {
         } catch (e: SecurityException) {
             Log.w(TAG, "scan not permitted", e)
             _error.value = "Bluetooth permission is missing."
+        } catch (e: IllegalStateException) {
+            // Bluetooth is switching off. The state-change broadcast restarts the search.
+            Log.w(TAG, "scan refused: Bluetooth turning off", e)
         }
     }
 

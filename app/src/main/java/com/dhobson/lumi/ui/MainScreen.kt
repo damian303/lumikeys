@@ -1,5 +1,6 @@
 package com.dhobson.lumi.ui
 
+import androidx.activity.compose.BackHandler
 import androidx.compose.animation.core.animateDpAsState
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
@@ -21,6 +22,7 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.systemGestureExclusion
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.CircularProgressIndicator
@@ -95,8 +97,22 @@ fun MainScreen(session: Session) {
     // connected. The Keys button overrides that until the keyboard comes or goes.
     val keyboardConnected = connection is Link.Connected
     var keysChoice by rememberSaveable { mutableStateOf<Boolean?>(null) }
-    LaunchedEffect(keyboardConnected) { keysChoice = null }
+    // Saved too, so recreating the screen (rotation) is not mistaken for the keyboard coming or going.
+    var keysChoiceFor by rememberSaveable { mutableStateOf(keyboardConnected) }
+    LaunchedEffect(keyboardConnected) {
+        if (keysChoiceFor != keyboardConnected) {
+            keysChoiceFor = keyboardConnected
+            keysChoice = null
+        }
+    }
     val fullKeys = keysChoice ?: !keyboardConnected
+
+    val leaveLearnMode = {
+        session.learn.stop() // clears the keyboard's lights
+        learnMode = false
+    }
+    // Back from Learn returns to the looper instead of leaving the app.
+    BackHandler(enabled = learnMode, onBack = leaveLearnMode)
 
     if (showConnect) {
         ConnectDialog(session, onDismiss = { showConnect = false })
@@ -139,10 +155,7 @@ fun MainScreen(session: Session) {
                         instrumentName = Instruments.byId(instrumentId)?.name.orEmpty(),
                         onInstrumentClick = { showInstruments = true },
                         learnMode = learnMode,
-                        onPlayMode = {
-                            session.learn.stop() // clears the keyboard's lights
-                            learnMode = false
-                        },
+                        onPlayMode = leaveLearnMode,
                         onLearnMode = { learnMode = true },
                         players = players,
                         onPlayerClick = { showPlayers = true },
@@ -169,18 +182,48 @@ fun MainScreen(session: Session) {
                     } else {
                         LooperPanel(loop, session.looper, onExportMidi = session::exportLoopMidi, modifier = Modifier.weight(1f))
                     }
+                    if (!keyboardConnected && engine == EngineState.Ready) PlayTip(session)
                     LiveKeyboard(
                         session = session,
                         baseNote = baseNote,
                         strip = !fullKeys,
                         drums = Instruments.isDrumKit(instrumentId),
-                        modifier = Modifier.fillMaxWidth().height(keyboardHeight).padding(horizontal = KEYBOARD_INSET),
+                        // Excluded from the edge Back gesture, so a slide from the end key plays instead of leaving.
+                        modifier = Modifier.fillMaxWidth().height(keyboardHeight).systemGestureExclusion()
+                            .padding(horizontal = KEYBOARD_INSET),
                     )
                 }
             }
         }
     }
 }
+
+/**
+ * First-run tip: most people try the app without the keyboard, and "Connect keyboard"
+ * suggests it is needed. Goes away for good when closed or when a key is first played.
+ */
+@Composable
+private fun PlayTip(session: Session) {
+    val show by session.showPlayTip.collectAsStateWithLifecycle()
+    if (!show) return
+    val pressed by session.pressedNotes.collectAsStateWithLifecycle()
+    LaunchedEffect(pressed.isNotEmpty()) { if (pressed.isNotEmpty()) session.dismissPlayTip() }
+    Row(
+        verticalAlignment = Alignment.CenterVertically,
+        modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp),
+    ) {
+        Text(
+            "Tap or slide on the keys below to play. No keyboard needed.",
+            style = MaterialTheme.typography.bodyMedium,
+            color = MaterialTheme.colorScheme.primary,
+            modifier = Modifier.weight(1f),
+        )
+        TextButton(onClick = session::dismissPlayTip) { Text("OK") }
+    }
+}
+
+/** Key labels for pitched instruments: none. One instance, so the keyboard is not redrawn for a new lambda. */
+private val NoLabels: (Int) -> String? = { null }
 
 /** The touch keyboard, redrawn by itself whenever the set of held keys changes. */
 @Composable
@@ -195,7 +238,7 @@ private fun LiveKeyboard(session: Session, baseNote: Int, strip: Boolean, drums:
         modifier = modifier,
         targets = if (learn.phase == Learn.Phase.PLAYING) learn.targets else emptySet(),
         strip = strip,
-        labels = if (drums) DrumMap::label else { _ -> null },
+        labels = if (drums) DrumMap::label else NoLabels,
     )
 }
 
@@ -219,9 +262,10 @@ private fun Header(
 ) {
     val left: @Composable () -> Unit = {
         InstrumentButton(instrumentName, onInstrumentClick)
-        FilterChip(selected = !learnMode, onClick = onPlayMode, label = { Text("Play") })
+        // "Loop", not "Play": the looper has its own Play button.
+        FilterChip(selected = !learnMode, onClick = onPlayMode, label = { Text("Loop") })
         FilterChip(selected = learnMode, onClick = onLearnMode, label = { Text("Learn") })
-        PlayerButton(players, onPlayerClick)
+        if (learnMode) PlayerButton(players, onPlayerClick) // players only keep scores in Learn
     }
     val right: @Composable () -> Unit = {
         OctaveControl(baseNote, onShiftOctave)

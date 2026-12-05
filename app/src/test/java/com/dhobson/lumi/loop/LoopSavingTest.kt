@@ -63,7 +63,7 @@ class LoopSavingTest {
         val layer = read.layers.single()
         assertEquals(100, layer.volume)
         assertEquals(LayerColors.COUNT - 1, layer.colorIndex)
-        assertEquals(LoopEvent(1919, 0x90, 60, 127), layer.events.single()) // inside a 1-bar loop
+        assertEquals(LoopEvent(1919, 0x90, 60, 127), layer.events.first()) // inside a 1-bar loop
     }
 
     @Test
@@ -74,10 +74,47 @@ class LoopSavingTest {
         assertNull(LoopCodec.decode("lumiloop 1\ntempo fast\n"))             // not a number
         assertNull(LoopCodec.decode("lumiloop 1\nbars 3\n"))                 // not a length the app offers
         assertNull(LoopCodec.decode("lumiloop 1\ne 0 144 60 100\n"))         // a note before any layer
-        assertNull(LoopCodec.decode("lumiloop 1\nlayer 500 0 100 0\n"))      // no such instrument
         assertNull(LoopCodec.decode("lumiloop 1\nlayer 0 0 100\n"))          // too few fields
         assertNull(LoopCodec.decode("lumiloop 1\nlayer 0 0 100 0\ne 0 176 60 100\n")) // not a note
         assertNull(LoopCodec.decode("lumiloop 1\nlayer 0 0 100 0\ne 0 144 200 100\n")) // no such key
+    }
+
+    @Test
+    fun `a layer whose instrument this version does not have keeps its notes with a stand-in`() {
+        val read = LoopCodec.decode(
+            "lumiloop 1\n" +
+                "layer 500 0 70 2\ne 0 144 60 100\ne 400 128 60 0\n" +   // not an instrument: piano
+                "layer 200 1 100 3\ne 0 144 36 100\ne 40 128 36 0\n" +   // a kit that is not there: the drum kit
+                "layer -3 0 100 4\n" +
+                "layer ${Instruments.kitId(25)} 0 100 5\n",                // known ids are kept
+        )!!
+        assertEquals(listOf(0, Instruments.DRUM_KIT_ID, 0, Instruments.kitId(25)), read.layers.map { it.instrumentId })
+        assertEquals(listOf(on(0, 60, 100), off(400, 60)), read.layers[0].events)
+        assertEquals(70, read.layers[0].volume)
+        assertTrue(read.layers[1].muted)
+        assertEquals(1, read.layers[1].noteCount)
+    }
+
+    @Test
+    fun `a note with no release is given one, so it cannot sound forever`() {
+        // Two bars = 3840 ticks. 62 is held at the end of the take; 64 near the loop end
+        // gets a release that wraps round, as any other note held across the end.
+        val read = LoopCodec.decode(
+            "lumiloop 1\nbars 2\nsnap OFF\nlayer 0 0 100 0\n" +
+                "e 0 144 60 100\ne 100 144 62 90\ne 200 128 60 0\ne 3800 144 64 80\ne 3810 144 60 70\ne 3830 128 60 0\n",
+        )!!
+        val events = read.layers.single().events
+        assertEquals(off(100 + LoopNotes.UNFINISHED_LENGTH_TICKS, 62), events[6])
+        assertEquals(off(3800 + LoopNotes.UNFINISHED_LENGTH_TICKS - 3840, 64), events[7])
+        assertEquals(8, events.size) // the paired notes are left alone
+        assertTrue(NotePairing.releaseIndexes(events).withIndex().all { (i, r) -> events[i].status != 0x90 || r >= 0 })
+
+        // So the sequencer gets a release for every note it starts.
+        val messages = LoopCompiler.compile(read, 48_000).messages.map { it and 0xF0 }
+        assertEquals(messages.count { it == 0x90 }, messages.count { it == 0x80 })
+
+        // A loop with nothing unfinished reads back exactly as it was written.
+        assertEquals(project, LoopCodec.decode(LoopCodec.encode(project)))
     }
 
     @Test

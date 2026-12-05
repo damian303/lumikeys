@@ -23,6 +23,7 @@ class AudioEngine : public oboe::AudioStreamDataCallback,
                     public oboe::AudioStreamErrorCallback {
 public:
     struct Stats {
+        /** 0 while there is no open stream (e.g. it was lost and could not be reopened). */
         int32_t sampleRate = 0;
         int32_t framesPerBurst = 0;
         int32_t bufferFrames = 0;
@@ -39,7 +40,11 @@ public:
     bool start(const std::string &soundFontPath);
     void stop();
 
-    /** Starts or stops the stream without unloading the synth (app foreground/background). */
+    /**
+     * Starts or stops the stream without unloading the synth (app foreground/background).
+     * setPlaying(true) also reopens the stream if it was lost, so calling it again
+     * retries after a failed recovery.
+     */
     void setPlaying(bool playing);
 
     void sendMidi(uint32_t message);
@@ -59,6 +64,12 @@ public:
 private:
     bool openStream(int32_t sampleRate);
     void closeStream();
+    /**
+     * Starts mStream (opening it first if needed). If requestStart fails, e.g. because
+     * the device went away, the stream is reopened at the synth's rate and started once
+     * more. On failure no stream is left open. Caller holds mLifecycleMutex.
+     */
+    bool startStreamLocked();
 
     std::mutex mLifecycleMutex;
     std::shared_ptr<oboe::AudioStream> mStream;
@@ -66,6 +77,8 @@ private:
     // Written only while no stream is running; read by the audio thread.
     std::atomic<fluid_synth_t *> mSynth{nullptr};
     bool mPlaying = false;
+    /** Rate the synth was created at; every reopened stream uses it. 0 = no synth. */
+    int32_t mSampleRate = 0;
 
     MidiQueue mQueue;
     LoopSequencer mLoop;

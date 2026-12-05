@@ -15,6 +15,13 @@ import com.dhobson.lumi.music.Instruments
  * MIDI channels are not stored: they are handed out again when a loop is read, so a
  * file can never describe two layers fighting over a channel. Lines with an unknown
  * first word are skipped, which lets later versions add things.
+ *
+ * Reading is forgiving where a strict reader would lose a user's work after an update:
+ *  - a layer whose instrument this version does not know keeps its notes and gets a
+ *    stand-in instrument (see [fallbackInstrument]);
+ *  - a note with no release (a key held when the app was killed during recording, kept
+ *    by the autosave) is given one [LoopNotes.UNFINISHED_LENGTH_TICKS] later, as the
+ *    timeline and MIDI export already treat it, so it does not sound forever.
  */
 object LoopCodec {
     private const val HEADER = "lumiloop 1"
@@ -66,8 +73,7 @@ object LoopCodec {
                 "snap" -> snap = Snap.entries.firstOrNull { it.name == words.getOrNull(1) } ?: Snap.BEAT
                 "layer" -> {
                     if (numbers.size < 4 || numbers.take(4).any { it == null }) return null
-                    val instrumentId = numbers[0]!!
-                    if (Instruments.byId(instrumentId) == null) return null
+                    val instrumentId = fallbackInstrument(numbers[0]!!)
                     pending += PendingLayer(
                         instrumentId = instrumentId,
                         muted = numbers[1] != 0,
@@ -102,7 +108,10 @@ object LoopCodec {
                     id = project.layers.size + 1,
                     instrumentId = layer.instrumentId,
                     channel = channel,
-                    events = layer.events.map { it.copy(tick = it.tick.coerceIn(0, lengthTicks - 1)) },
+                    events = closeUnfinishedNotes(
+                        layer.events.map { it.copy(tick = it.tick.coerceIn(0, lengthTicks - 1)) },
+                        lengthTicks,
+                    ),
                     muted = layer.muted,
                     volume = layer.volume,
                     colorIndex = layer.colorIndex,
@@ -111,4 +120,31 @@ object LoopCodec {
         }
         return project
     }
+
+    /**
+     * [id] if this version has that instrument; otherwise the standard drum kit for an id
+     * in the drum-kit range, or the default piano for anything else.
+     */
+    internal fun fallbackInstrument(id: Int): Int = when {
+        Instruments.byId(id) != null -> id
+        id in Instruments.kitId(0) until Instruments.kitId(128) -> Instruments.DRUM_KIT_ID
+        else -> DEFAULT_INSTRUMENT_ID
+    }
+
+    /**
+     * Adds a release for every note-on that has none, [LoopNotes.UNFINISHED_LENGTH_TICKS]
+     * after it and wrapped round the loop end like any other release. The releases go at
+     * the end of the played order, where [NotePairing] pairs each with its own note.
+     * Kept rather than dropped: the note was played and is drawn, so it should be heard.
+     */
+    internal fun closeUnfinishedNotes(events: List<LoopEvent>, lengthTicks: Int): List<LoopEvent> {
+        val release = NotePairing.releaseIndexes(events)
+        val closing = events.indices
+            .filter { events[it].status == 0x90 && release[it] < 0 }
+            .map { LoopEvent(Math.floorMod(events[it].tick + LoopNotes.UNFINISHED_LENGTH_TICKS, lengthTicks), 0x80, events[it].note, 0) }
+        return if (closing.isEmpty()) events else events + closing
+    }
+
+    /** Acoustic Grand Piano, the instrument the app starts with. */
+    private const val DEFAULT_INSTRUMENT_ID = 0
 }

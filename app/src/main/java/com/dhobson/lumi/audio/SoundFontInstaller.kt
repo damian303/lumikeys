@@ -20,8 +20,14 @@ object SoundFontInstaller {
         }
         target.parentFile?.mkdirs()
         val partial = File(target.path + ".partial")
-        context.assets.open(ASSET_NAME).use { input ->
-            partial.outputStream().use { output -> input.copyTo(output, 1 shl 16) }
+        try {
+            context.assets.open(ASSET_NAME).use { input ->
+                partial.outputStream().use { output -> input.copyTo(output, 1 shl 16) }
+            }
+        } catch (e: Throwable) {
+            // E.g. disk full: don't leave a ~30 MB partial copy behind.
+            partial.delete()
+            throw e
         }
         if (partial.length() != assetLength) {
             partial.delete()

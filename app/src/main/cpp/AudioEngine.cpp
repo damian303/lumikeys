@@ -1,7 +1,9 @@
 #include "AudioEngine.h"
 
+#include <chrono>
 #include <cmath>
 #include <cstring>
+#include <thread>
 
 #include <android/log.h>
 #include <fluidsynth.h>
@@ -16,6 +18,9 @@ namespace {
 constexpr int kChannelCount = 2;
 constexpr int kPolyphony = 64;
 constexpr double kGain = 0.6;
+// Reopening right after a route change often fails while the new device settles.
+constexpr int kReopenAttempts = 5;
+constexpr auto kReopenBackoff = std::chrono::milliseconds(200);
 }  // namespace
 
 AudioEngine::~AudioEngine() {
@@ -68,6 +73,29 @@ void AudioEngine::closeStream() {
     }
 }
 
+bool AudioEngine::startStreamLocked() {
+    if (!mStream && !openStream(mSampleRate)) {
+        return false;
+    }
+    oboe::Result result = mStream->requestStart();
+    if (result == oboe::Result::OK) {
+        return true;
+    }
+    // Typically ErrorDisconnected or ErrorInvalidState: the stream is dead, so replace it.
+    LOGE("requestStart failed: %s; reopening", oboe::convertToText(result));
+    closeStream();
+    if (!openStream(mSampleRate)) {
+        return false;
+    }
+    result = mStream->requestStart();
+    if (result != oboe::Result::OK) {
+        LOGE("requestStart failed again: %s", oboe::convertToText(result));
+        closeStream();
+        return false;
+    }
+    return true;
+}
+
 bool AudioEngine::start(const std::string &soundFontPath) {
     std::lock_guard<std::mutex> lock(mLifecycleMutex);
     if (mSynth.load() != nullptr) {
@@ -78,7 +106,8 @@ bool AudioEngine::start(const std::string &soundFontPath) {
     }
 
     mSettings = new_fluid_settings();
-    fluid_settings_setnum(mSettings, "synth.sample-rate", mStream->getSampleRate());
+    mSampleRate = mStream->getSampleRate();
+    fluid_settings_setnum(mSettings, "synth.sample-rate", mSampleRate);
     fluid_settings_setint(mSettings, "synth.polyphony", kPolyphony);
     fluid_settings_setint(mSettings, "synth.midi-channels", kSynthChannels);
     fluid_settings_setnum(mSettings, "synth.gain", kGain);
@@ -88,6 +117,7 @@ bool AudioEngine::start(const std::string &soundFontPath) {
         LOGE("new_fluid_synth failed");
         delete_fluid_settings(mSettings);
         mSettings = nullptr;
+        mSampleRate = 0;
         closeStream();
         return false;
     }
@@ -97,6 +127,7 @@ bool AudioEngine::start(const std::string &soundFontPath) {
         delete_fluid_synth(synth);
         delete_fluid_settings(mSettings);
         mSettings = nullptr;
+        mSampleRate = 0;
         closeStream();
         return false;
     }
@@ -124,6 +155,7 @@ bool AudioEngine::start(const std::string &soundFontPath) {
         delete_fluid_synth(synth);
         delete_fluid_settings(mSettings);
         mSettings = nullptr;
+        mSampleRate = 0;
         return false;
     }
     mPlaying = true;
@@ -142,21 +174,28 @@ void AudioEngine::stop() {
         delete_fluid_settings(mSettings);
         mSettings = nullptr;
     }
+    mSampleRate = 0;
 }
 
 void AudioEngine::setPlaying(bool playing) {
     std::lock_guard<std::mutex> lock(mLifecycleMutex);
-    if (mSynth.load() == nullptr || playing == mPlaying) {
+    if (mSynth.load() == nullptr) {
+        return;
+    }
+    // setPlaying(true) with no stream is not a no-op: it retries a lost stream.
+    if (playing == mPlaying && (!playing || mStream)) {
         return;
     }
     mPlaying = playing;
-    if (!mStream) {
-        return;
-    }
-    oboe::Result result = playing ? mStream->requestStart() : mStream->requestStop();
-    if (result != oboe::Result::OK) {
-        LOGE("%s failed: %s", playing ? "requestStart" : "requestStop",
-             oboe::convertToText(result));
+    if (playing) {
+        if (!startStreamLocked()) {
+            LOGE("could not start the audio stream");
+        }
+    } else if (mStream) {
+        oboe::Result result = mStream->requestStop();
+        if (result != oboe::Result::OK) {
+            LOGE("requestStop failed: %s", oboe::convertToText(result));
+        }
     }
 }
 
@@ -219,20 +258,36 @@ oboe::DataCallbackResult AudioEngine::onAudioReady(oboe::AudioStream * /*stream*
     return oboe::DataCallbackResult::Continue;
 }
 
-void AudioEngine::onErrorAfterClose(oboe::AudioStream * /*stream*/, oboe::Result error) {
-    // Typically a route change (headphones, USB audio). Reopen at the synth's rate.
+void AudioEngine::onErrorAfterClose(oboe::AudioStream *stream, oboe::Result error) {
+    // Typically a route change (headphones, USB audio, Bluetooth). Oboe calls this on a
+    // thread of its own, so it is fine to sleep between attempts; the lock is only held
+    // for each attempt, so stop()/setPlaying() are never blocked by the backoff.
     LOGI("stream closed with error %s; reopening", oboe::convertToText(error));
-    std::lock_guard<std::mutex> lock(mLifecycleMutex);
-    if (mSynth.load() == nullptr) {
+    for (int attempt = 1; attempt <= kReopenAttempts; ++attempt) {
+        if (attempt > 1) {
+            std::this_thread::sleep_for(kReopenBackoff);
+        }
+        std::lock_guard<std::mutex> lock(mLifecycleMutex);
+        if (mSynth.load() == nullptr) {
+            return;  // stop() ran meanwhile
+        }
+        // After the first attempt we left mStream null, so any stream now is a
+        // replacement opened by setPlaying(true) (or a later error callback).
+        if (mStream && (attempt > 1 || mStream.get() != stream)) {
+            return;
+        }
+        mStream.reset();  // the closed stream
+        if (!openStream(mSampleRate)) {
+            LOGE("reopen attempt %d of %d failed", attempt, kReopenAttempts);
+            continue;
+        }
+        if (mPlaying && !startStreamLocked()) {
+            LOGE("reopened stream would not start (attempt %d of %d)", attempt,
+                 kReopenAttempts);
+            continue;
+        }
+        LOGI("audio stream reopened (attempt %d)", attempt);
         return;
     }
-    int32_t sampleRate = mStream ? mStream->getSampleRate() : 0;
-    mStream.reset();
-    if (sampleRate <= 0 || !openStream(sampleRate)) {
-        LOGE("could not reopen the audio stream");
-        return;
-    }
-    if (mPlaying) {
-        mStream->requestStart();
-    }
+    LOGE("could not reopen the audio stream; setPlaying(true) will retry");
 }

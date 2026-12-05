@@ -290,10 +290,22 @@ class MidiConnection(
     /** Send thread only. */
     private var lastSendAt = 0L
 
-    /** Closes the current link (or cancels a connection attempt). */
+    /** Closes the current link (or cancels a connection attempt). Main thread. */
     fun disconnect() {
         closeDevice()
         _error.value = null
+    }
+
+    /**
+     * Like [disconnect], but first lets messages already queued for the keyboard go out,
+     * so lights being switched off are not lost when the port closes. Main thread.
+     */
+    fun disconnectAfterPendingSends() {
+        if (sendPort == null) return disconnect()
+        val link = generation
+        sendExecutor.execute {
+            mainHandler.post { if (generation == link) disconnect() }
+        }
     }
 
     private fun fail(message: String) {

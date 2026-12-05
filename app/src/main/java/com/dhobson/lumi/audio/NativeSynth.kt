@@ -11,7 +11,11 @@ object NativeSynth {
 
     external fun stop()
 
-    /** Starts or stops audio output without unloading the synth. */
+    /**
+     * Starts or stops audio output without unloading the synth. setPlaying(true) also
+     * reopens the stream if it was lost (e.g. a route change it could not recover from),
+     * so calling it again is a retry.
+     */
     external fun setPlaying(playing: Boolean)
 
     /** Queues a short MIDI message for the audio thread. Safe from any thread. */
@@ -26,7 +30,11 @@ object NativeSynth {
 
     const val BACKING_BANK = 1
 
-    /** [sampleRate, framesPerBurst, bufferFrames, xruns, exclusive (0/1), droppedMessages, latencyMillis (-1 unknown)]. */
+    /**
+     * [sampleRate, framesPerBurst, bufferFrames, xruns, exclusive (0/1), droppedMessages, latencyMillis (-1 unknown)].
+     * sampleRate is 0 when there is no open stream: after a successful [start] that means
+     * the stream was lost and could not be reopened.
+     */
     external fun stats(): IntArray
 
     /** Peak absolute output sample since the previous call (0 = silence, 1 = full scale). */
