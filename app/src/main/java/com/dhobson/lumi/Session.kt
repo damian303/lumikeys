@@ -1,18 +1,22 @@
 package com.dhobson.lumi
 
 import android.app.Application
+import android.bluetooth.BluetoothAdapter
 import android.content.BroadcastReceiver
 import android.content.Context
 import android.content.Intent
 import android.content.IntentFilter
 import android.content.pm.ApplicationInfo
+import android.location.LocationManager
 import android.net.Uri
 import android.provider.DocumentsContract
 import android.provider.OpenableColumns
+import android.os.Build
 import android.os.SystemClock
 import android.util.Log
 import androidx.core.content.ContextCompat
 import androidx.core.content.edit
+import androidx.core.location.LocationManagerCompat
 import java.io.File
 import com.dhobson.lumi.audio.NativeSynth
 import com.dhobson.lumi.audio.SoundFontInstaller
@@ -79,6 +83,8 @@ data class BluetoothUi(
     /** The user refused the permission request during this session. */
     val permissionDenied: Boolean = false,
     val enabled: Boolean = false,
+    /** Android 10 and 11 only: Location is switched off, so a Bluetooth search finds nothing. */
+    val locationOff: Boolean = false,
     val scanning: Boolean = false,
     val devices: List<BluetoothMidiScanner.Found> = emptyList(),
     val scanError: String? = null,
@@ -177,6 +183,16 @@ class Session(private val application: Application) {
         if (on) registerDebugBridge() else unregisterDebugBridge()
     }
 
+    /** The first-run tip that the on-screen keys play without a keyboard. Shown until dismissed or used. */
+    private val _showPlayTip = MutableStateFlow(!prefs.getBoolean(KEY_PLAY_TIP_SEEN, false))
+    val showPlayTip: StateFlow<Boolean> = _showPlayTip
+
+    fun dismissPlayTip() {
+        if (!_showPlayTip.value) return
+        _showPlayTip.value = false
+        prefs.edit { putBoolean(KEY_PLAY_TIP_SEEN, true) }
+    }
+
     fun setShowAudioDetails(show: Boolean) {
         _showAudioDetails.value = show
         prefs.edit { putBoolean(KEY_SHOW_AUDIO_DETAILS, show) }
@@ -199,6 +215,9 @@ class Session(private val application: Application) {
     /** The keyboard's light mode before a song switched it, to put back afterwards. */
     private var modeBeforeLearn: Int? = null
 
+    /** Set between the user's Disconnect and the port closing: the lights are already off. */
+    private var keyboardReleased = false
+
     /** Best learn-mode scores, by player, song and mode (see [PlayerRoster.scoreKey]). */
     private val scores = application.getSharedPreferences("lumi_scores", Context.MODE_PRIVATE)
 
@@ -208,6 +227,7 @@ class Session(private val application: Application) {
 
     private val learnLights = object : LearnLights {
         override fun begin() {
+            if (keyboardReleased) return
             val info = _keyboard.value
             val current = info.setting(LumiProtocol.ITEM_MODE)?.value ?: return
             val stage = (0..3).firstOrNull {
@@ -220,6 +240,7 @@ class Session(private val application: Application) {
         }
 
         override fun show(keys: Set<Int>) {
+            if (keyboardReleased) return
             // A plain note-on lights a key and a note-off clears it (tested on the keyboard).
             // The connection spaces these out, since the keyboard drops messages sent together.
             // Wanted keys are sent every time, not only new ones: see LearnLights.show.
@@ -391,6 +412,24 @@ class Session(private val application: Application) {
         scope.launch { scanner.devices.collect { onScanResults(it) } }
         scope.launch { scanner.scanning.collect { on -> _bluetooth.update { it.copy(scanning = on) } } }
         scope.launch { scanner.error.collect { e -> _bluetooth.update { it.copy(scanError = e) } } }
+        registerRadioReceiver()
+    }
+
+    /**
+     * Follows Bluetooth (and, before Android 12, Location) being switched on or off from
+     * quick settings. Pulling down the shade does not stop the activity, so nothing else
+     * would notice, and a scan the system dropped would look as if it were still running.
+     */
+    private fun registerRadioReceiver() {
+        val receiver = object : BroadcastReceiver() {
+            override fun onReceive(context: Context, intent: Intent) {
+                if (intent.action == BluetoothAdapter.ACTION_STATE_CHANGED) scanner.stop()
+                refreshBluetooth()
+            }
+        }
+        val filter = IntentFilter(BluetoothAdapter.ACTION_STATE_CHANGED)
+        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.S) filter.addAction(LocationManager.MODE_CHANGED_ACTION)
+        ContextCompat.registerReceiver(application, receiver, filter, ContextCompat.RECEIVER_NOT_EXPORTED)
     }
 
     /** Starts the audio engine; also the Retry action after a failure. */
@@ -441,10 +480,14 @@ class Session(private val application: Application) {
         updateForeground()
     }
 
-    /** Call from Activity.onStop. */
-    fun onActivityStopped() {
+    /**
+     * Call from Activity.onStop. When [changingConfigurations] is true a new instance is about
+     * to start (rotation, resize, fold), so the app stays in the foreground: the count drops
+     * for a moment but the foreground state is left alone until that instance starts.
+     */
+    fun onActivityStopped(changingConfigurations: Boolean = false) {
         startedActivities = (startedActivities - 1).coerceAtLeast(0)
-        updateForeground()
+        if (!changingConfigurations) updateForeground()
     }
 
     private fun updateForeground() {
@@ -455,8 +498,10 @@ class Session(private val application: Application) {
             if (!isForeground) {
                 looper.stop() // audio stops in the background, so the loop cannot keep time
                 learn.stop()  // and clear the keyboard's lights
-                silence()
             }
+            // Again on return: a note-on can slip past the foreground check just as the app
+            // leaves, and its note-off is then dropped, so it would sound on return.
+            silence()
             NativeSynth.setPlaying(isForeground)
         }
         refreshBluetooth()
@@ -568,7 +613,15 @@ class Session(private val application: Application) {
         rememberedAddress = null
         prefs.edit { remove(KEY_BT_ADDRESS).remove(KEY_BT_NAME) }
         _bluetooth.update { it.copy(rememberedName = null) }
-        midi.disconnect()
+        // Put the keyboard back as it was (lights off, its own light mode) before the port
+        // closes. A song keeps going on screen; it just stops lighting the keys.
+        if (litKeys.isNotEmpty() || modeBeforeLearn != null) {
+            learnLights.end()
+            keyboardReleased = true
+            midi.disconnectAfterPendingSends()
+        } else {
+            midi.disconnect()
+        }
         refreshBluetooth()
     }
 
@@ -580,7 +633,10 @@ class Session(private val application: Application) {
     fun refreshBluetooth() {
         val granted = BluetoothPermissions.granted(application)
         val enabled = scanner.isEnabled
-        _bluetooth.update { it.copy(permissionGranted = granted, enabled = enabled) }
+        val locationOff = Build.VERSION.SDK_INT < Build.VERSION_CODES.S &&
+            application.getSystemService(LocationManager::class.java)
+                ?.let { !LocationManagerCompat.isLocationEnabled(it) } == true
+        _bluetooth.update { it.copy(permissionGranted = granted, enabled = enabled, locationOff = locationOff) }
 
         val wanted = foreground && _bluetooth.value.available && granted && enabled &&
             midi.state.value is Link.None && (connectScreenOpen || rememberedAddress != null)
@@ -605,6 +661,7 @@ class Session(private val application: Application) {
             _keyboard.value = KeyboardInfo()
             litKeys = emptySet() // whatever was lit went with the connection
             modeBeforeLearn = null
+            keyboardReleased = false
         }
         previousLink = link
         refreshBluetooth()
@@ -907,6 +964,7 @@ class Session(private val application: Application) {
         const val KEY_VELOCITY_CURVE = "velocityCurve"
         const val KEY_SHOW_AUDIO_DETAILS = "showAudioDetails"
         const val KEY_DEVELOPER_MODE = "developerMode"
+        const val KEY_PLAY_TIP_SEEN = "playTipSeen"
         const val KEY_PLAYERS = "players"
         const val LIGHT_VELOCITY: Byte = 64
         const val MAX_IMPORT_BYTES = 2 * 1024 * 1024

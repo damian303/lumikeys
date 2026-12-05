@@ -35,7 +35,9 @@ class MainActivity : ComponentActivity() {
     }
 
     override fun onStop() {
-        session.onActivityStopped()
+        // A rotation, resize or fold stops this activity just before its replacement starts.
+        // That is not leaving the app, so the loop and song must keep going.
+        session.onActivityStopped(changingConfigurations = isChangingConfigurations)
         super.onStop()
     }
 }

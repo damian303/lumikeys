@@ -2,6 +2,9 @@ package com.dhobson.lumi.ui
 
 import android.bluetooth.BluetoothAdapter
 import android.content.Intent
+import android.net.Uri
+import android.os.Build
+import android.provider.Settings
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.layout.Arrangement
@@ -34,6 +37,7 @@ import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.unit.dp
@@ -67,6 +71,11 @@ fun ConnectDialog(session: Session, onDismiss: () -> Unit) {
     val enableLauncher = rememberLauncherForActivityResult(
         ActivityResultContracts.StartActivityForResult(),
     ) { session.refreshBluetooth() }
+    // Returning from system settings re-reads the permission and Location state.
+    val settingsLauncher = rememberLauncherForActivityResult(
+        ActivityResultContracts.StartActivityForResult(),
+    ) { session.refreshBluetooth() }
+    val packageName = LocalContext.current.packageName
 
     // Scanning runs while the dialog is open.
     DisposableEffect(Unit) {
@@ -101,6 +110,14 @@ fun ConnectDialog(session: Session, onDismiss: () -> Unit) {
                         onRequestPermission = { permissionLauncher.launch(BluetoothPermissions.required) },
                         onEnableBluetooth = {
                             enableLauncher.launch(Intent(BluetoothAdapter.ACTION_REQUEST_ENABLE))
+                        },
+                        onOpenAppSettings = {
+                            settingsLauncher.launch(
+                                Intent(Settings.ACTION_APPLICATION_DETAILS_SETTINGS, Uri.fromParts("package", packageName, null)),
+                            )
+                        },
+                        onOpenLocationSettings = {
+                            settingsLauncher.launch(Intent(Settings.ACTION_LOCATION_SOURCE_SETTINGS))
                         },
                         onConnect = session::connectBluetooth,
                     )
@@ -193,6 +210,8 @@ private fun BluetoothSection(
     bluetooth: BluetoothUi,
     onRequestPermission: () -> Unit,
     onEnableBluetooth: () -> Unit,
+    onOpenAppSettings: () -> Unit,
+    onOpenLocationSettings: () -> Unit,
     onConnect: (BluetoothMidiScanner.Found) -> Unit,
 ) {
     when {
@@ -201,19 +220,34 @@ private fun BluetoothSection(
         !bluetooth.permissionGranted -> {
             Text(
                 if (bluetooth.permissionDenied) {
-                    "Permission was refused. If the button below does nothing, allow \"Nearby devices\" " +
-                        "for Light Step in the system settings."
+                    // Android 10 and 11 call it Location; 12 and later, Nearby devices.
+                    val name = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) "Nearby devices" else "Location"
+                    "Permission was refused. If \"Allow Bluetooth\" does nothing, open the app settings " +
+                        "and allow \"$name\" for Light Step."
                 } else {
                     "Light Step needs permission to find and connect to the keyboard."
                 },
                 style = MaterialTheme.typography.bodyMedium,
             )
-            Button(onClick = onRequestPermission) { Text("Allow Bluetooth") }
+            FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                Button(onClick = onRequestPermission) { Text("Allow Bluetooth") }
+                if (bluetooth.permissionDenied) {
+                    OutlinedButton(onClick = onOpenAppSettings) { Text("Open app settings") }
+                }
+            }
         }
 
         !bluetooth.enabled -> {
             Text("Bluetooth is switched off.", style = MaterialTheme.typography.bodyMedium)
             Button(onClick = onEnableBluetooth) { Text("Turn on Bluetooth") }
+        }
+
+        bluetooth.locationOff -> {
+            Text(
+                "Location is switched off. This version of Android needs it on to find Bluetooth keyboards.",
+                style = MaterialTheme.typography.bodyMedium,
+            )
+            Button(onClick = onOpenLocationSettings) { Text("Turn on Location") }
         }
 
         else -> {
