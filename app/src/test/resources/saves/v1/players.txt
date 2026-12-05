@@ -1,0 +1,4 @@
+lumiplayers 1
+current 2
+player 1 0 Holly
+player 2 1 Sam B

@@ -1,0 +1,14 @@
+lumiloop 1
+tempo 96
+bars 2
+snap QUARTER_BEAT
+layer 4 0 100 0
+e 0 144 48 100
+e 400 128 48 0
+e 480 144 52 95
+e 880 128 52 0
+layer 128 0 100 1
+e 0 144 36 120
+e 30 128 36 0
+e 960 144 38 110
+name Sunday jam
