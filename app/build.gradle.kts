@@ -25,8 +25,9 @@ android {
         versionName = "1.0.1"
 
         ndk {
-            // Galaxy Tab S9 and the Apple Silicon emulator are both arm64.
-            abiFilters += "arm64-v8a"
+            // Every ABI the FluidSynth v2.6.2 Android bundle ships (see src/main/jniLibs).
+            // Play serves each device only its own ABI's libraries from the bundle.
+            abiFilters += listOf("arm64-v8a", "armeabi-v7a", "x86_64", "x86")
         }
         externalNativeBuild {
             cmake {

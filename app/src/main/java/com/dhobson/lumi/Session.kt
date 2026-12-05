@@ -920,6 +920,9 @@ class Session(private val application: Application) {
         _pressedNotes.value = emptySet()
     }
 
+    /** Polls in a row that found no audio stream (see [pollDiagnostics]). */
+    private var deadStreamPolls = 0
+
     private suspend fun pollDiagnostics() {
         while (true) {
             if (!foreground) { // nothing is on screen to show it
@@ -929,6 +932,14 @@ class Session(private val application: Application) {
             val stats = NativeSynth.stats()
             val (rate, burst, buffer, xruns, exclusive) = stats
             val dropped = stats[5]
+            // No stream (rate 0) means the engine gave up reopening after an audio route
+            // change. Try again every few seconds; off the main thread, as opening can be slow.
+            if (rate == 0 && ++deadStreamPolls % DEAD_STREAM_RETRY_POLLS == 0) {
+                Log.w(TAG, "no audio stream; retrying")
+                withContext(Dispatchers.IO) { if (foreground) NativeSynth.setPlaying(true) }
+            } else if (rate != 0) {
+                deadStreamPolls = 0
+            }
             // Android only reports the delay some of the time, so keep the last known
             // figure until the stream itself changes (a different output device).
             val streamShape = rate to burst
@@ -965,6 +976,8 @@ class Session(private val application: Application) {
         const val KEY_SHOW_AUDIO_DETAILS = "showAudioDetails"
         const val KEY_DEVELOPER_MODE = "developerMode"
         const val KEY_PLAY_TIP_SEEN = "playTipSeen"
+        /** Diagnostics polls (500 ms each) between retries of a lost audio stream. */
+        const val DEAD_STREAM_RETRY_POLLS = 6
         const val KEY_PLAYERS = "players"
         const val LIGHT_VELOCITY: Byte = 64
         const val MAX_IMPORT_BYTES = 2 * 1024 * 1024
