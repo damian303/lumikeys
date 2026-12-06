@@ -21,8 +21,8 @@ android {
         applicationId = "com.dhobson.lightstep"
         minSdk = 29
         targetSdk = 36
-        versionCode = 3
-        versionName = "1.0.1"
+        versionCode = 4
+        versionName = "1.0.2"
 
         ndk {
             // Every ABI the FluidSynth v2.6.2 Android bundle ships (see src/main/jniLibs).
@@ -51,6 +51,12 @@ android {
     buildTypes {
         release {
             signingConfig = signingConfigs.findByName("release")
+            // R8: shrinks and obfuscates the code (Play flags apps below 25% obfuscation) and
+            // drops unused resources. The mapping file goes into the bundle, so Play shows
+            // readable stack traces. Native methods keep their names under the default rules.
+            isMinifyEnabled = true
+            isShrinkResources = true
+            proguardFiles(getDefaultProguardFile("proguard-android-optimize.txt"), "proguard-rules.pro")
         }
     }
 

@@ -580,7 +580,10 @@ class Session(private val application: Application) {
         NativeSynth.sendMidi(0x90 or channel, note, velocity.coerceIn(1, 127))
         _pressedNotes.update { it + note }
         // The learn mode lives on the main thread; this may be the MIDI thread.
-        scope.launch { learn.onKeyDown(note) }
+        scope.launch {
+            learn.onKeyDown(note)
+            dismissPlayTip() // a key was played, so the first-run tip has done its job
+        }
     }
 
     fun noteOff(note: Int) {
