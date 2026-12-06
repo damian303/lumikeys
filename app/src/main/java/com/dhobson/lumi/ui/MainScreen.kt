@@ -206,8 +206,6 @@ fun MainScreen(session: Session) {
 private fun PlayTip(session: Session) {
     val show by session.showPlayTip.collectAsStateWithLifecycle()
     if (!show) return
-    val pressed by session.pressedNotes.collectAsStateWithLifecycle()
-    LaunchedEffect(pressed.isNotEmpty()) { if (pressed.isNotEmpty()) session.dismissPlayTip() }
     Row(
         verticalAlignment = Alignment.CenterVertically,
         modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp),
